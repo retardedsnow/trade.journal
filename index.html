@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Trade Journal — Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#0f1724;--card:#0b1220;--muted:#9aa4b2;--accent:#06b6d4}
+  *{box-sizing:border-box}
+  body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:linear-gradient(180deg,#081023 0%, #071629 100%);color:#e6eef6;margin:0;padding:20px}
+  .container{max-width:1100px;margin:0 auto}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+  h1{margin:0;font-size:1.2rem}
+  .sub{color:var(--muted);font-size:0.9rem}
+  .grid{display:grid;grid-template-columns:1fr 380px;gap:16px;margin-top:16px}
+  .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+  form{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+  input,select,textarea,button{padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+  textarea{min-height:80px}
+  button.primary{background:linear-gradient(90deg,var(--accent),#7c3aed);border:0;color:#021018;font-weight:600}
+  .stats{display:flex;gap:10px;margin-top:12px}
+  .stat{flex:1;padding:12px;border-radius:10px;background:linear-gradient(180deg,rgba(10,16,26,0.6),rgba(8,12,18,0.4));text-align:center}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:0.9rem}
+  th,td{padding:8px;border-bottom:1px dashed rgba(255,255,255,0.03);text-align:left}
+  .controls{display:flex;gap:8px;align-items:center}
+  .charts{display:flex;flex-direction:column;gap:12px}
+  canvas{background:transparent;border-radius:8px}
+  @media(max-width:980px){.grid{grid-template-columns:1fr} .charts{order:2}}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>Trade Journal</h1>
+      <div class="sub">Personal trading journal — dashboard, charts, export</div>
+    </div>
+    <div class="controls">
+      <div id="status" class="sub">Not connected</div>
+      <button id="refreshBtn">Refresh</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <form id="tradeForm">
+          <input id="pair" placeholder="Pair (BTCUSDT)" required />
+          <select id="side"><option value="Buy">Buy</option><option value="Sell">Sell</option></select>
+          <input id="entry" placeholder="Entry price" required />
+          <input id="exit" placeholder="Exit price (optional)" />
+          <input id="stop" placeholder="Stop loss (optional)" />
+          <input id="position_size" placeholder="Position size (qty)" />
+          <input id="pnl" placeholder="P&L (number)" />
+          <input id="rr" placeholder="RR (ex: 2)" />
+          <textarea id="notes" placeholder="Notes — strategy, idea, screenshot link" style="grid-column:1/3"></textarea>
+          <button class="primary" type="submit">Add trade</button>
+        </form>
+
+        <div class="stats" id="statsArea" style="margin-top:12px">
+          <div class="stat"><div id="total">--</div><div class="sub">Total trades</div></div>
+          <div class="stat"><div id="winrate">--</div><div class="sub">Winrate</div></div>
+          <div class="stat"><div id="totalpnl">--</div><div class="sub">Total PnL</div></div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <button id="exportCsv">Export CSV</button>
+          <button id="clearLocal">Clear local filters</button>
+        </div>
+
+      </div>
+
+      <div class="card" style="margin-top:12px;overflow:auto">
+        <table id="tradeTable">
+          <thead><tr><th>TS</th><th>Pair</th><th>Side</th><th>Entry</th><th>Exit</th><th>PnL</th><th>RR</th><th>Notes</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <div class="card charts">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="font-weight:600">Charts</div>
+          <div class="sub">Monthly PnL & Equity Curve</div>
+        </div>
+        <canvas id="monthlyChart" height="160"></canvas>
+        <canvas id="equityChart" height="160"></canvas>
+      </div>
+
+      <div class="card" style="margin-top:12px;text-align:center">
+        <div style="font-weight:600">Quick Filters</div>
+        <div style="margin-top:8px" class="sub">(client-side)</div>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <input id="filterPair" placeholder="Filter pair (BTC)" />
+          <select id="filterSide"><option value="">All</option><option>Buy</option><option>Sell</option></select>
+        </div>
+        <div style="margin-top:8px">
+          <button id="applyFilter">Apply</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Chart.js CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+// ===== CONFIGURE: set this to your Apps Script web app URL (from deployment) =====
+const API_URL = 'https://script.google.com/macros/s/AKfycbxiJp6gSn7wS_qUAf1s62vQ_sJhQmQRIrtz3BkVkMUYyYcoOtEVJ6a6JCGkKj-rGfci/exec';
+
+async function apiGet(action='list'){
+  const url = API_URL + '?action=' + encodeURIComponent(action);
+  const res = await fetch(url);
+  return res.json();
+}
+async function apiPost(payload){
+  const res = await fetch(API_URL,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  });
+  return res.json();
+}
+
+const statusEl = document.getElementById('status');
+let rawData = [];
+
+// Chart instances
+let monthlyChart = null;
+let equityChart = null;
+
+function formatNumber(n){return (Number(n)||0).toFixed(2)}
+
+function computeStats(data){
+  const total = data.length;
+  let wins=0, losses=0, totalPnl=0, rrSum=0, rrCount=0;
+  data.forEach(d=>{
+    const pnl = Number(d.pnl)||0; totalPnl += pnl; if(pnl>0) wins++; if(pnl<0) losses++;
+    const rr = Number(d.rr);
+    if(!isNaN(rr) && rr!==0){ rrSum+=rr; rrCount++; }
+  });
+  const winrate = total? (wins/total):0; const avgRR = rrCount? (rrSum/rrCount):0;
+  return {total,wins,losses,winrate,totalPnl,avgRR};
+}
+
+function aggregateMonthlyPnL(data){
+  const map = {};
+  data.forEach(d=>{
+    const ts = new Date(d.timestamp);
+    if(isNaN(ts)) return;
+    const key = `${ts.getFullYear()}-${String(ts.getMonth()+1).padStart(2,'0')}`;
+    map[key] = (map[key]||0) + (Number(d.pnl)||0);
+  });
+  const keys = Object.keys(map).sort();
+  return {labels:keys, values:keys.map(k=>map[k])};
+}
+
+function buildEquityCurve(data){
+  const rows = data.slice().sort((a,b)=> new Date(a.timestamp) - new Date(b.timestamp));
+  let cum=0; const labels=[], values=[];
+  rows.forEach(r=>{ cum += Number(r.pnl)||0; labels.push(new Date(r.timestamp).toLocaleDateString()); values.push(cum); });
+  return {labels, values};
+}
+
+function renderMonthlyChart(labels, values){
+  const ctx = document.getElementById('monthlyChart').getContext('2d');
+  if(monthlyChart) monthlyChart.destroy();
+  monthlyChart = new Chart(ctx, {type:'bar', data:{labels, datasets:[{label:'Monthly PnL',data:values,fill:true}]}, options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}}});
+}
+function renderEquityChart(labels, values){
+  const ctx = document.getElementById('equityChart').getContext('2d');
+  if(equityChart) equityChart.destroy();
+  equityChart = new Chart(ctx, {type:'line', data:{labels, datasets:[{label:'Equity',data:values,fill:false, tension:0.15}]}, options:{responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}}}});
+}
+
+async function refreshData(){
+  try{
+    statusEl.textContent = 'Loading...';
+    const listResp = await apiGet('list');
+    const statsResp = await apiGet('stats');
+    if(!listResp.ok || !statsResp.ok){ statusEl.textContent='API error'; console.error(listResp,statsResp); return; }
+    rawData = listResp.data || [];
+    const stats = computeStats(rawData);
+    document.getElementById('total').textContent = stats.total;
+    document.getElementById('winrate').textContent = Math.round((stats.winrate||0)*100) + '%';
+    document.getElementById('totalpnl').textContent = formatNumber(stats.totalPnl);
+    statusEl.textContent = 'Connected';
+
+    renderTable(rawData);
+    const mon = aggregateMonthlyPnL(rawData);
+    renderMonthlyChart(mon.labels, mon.values);
+    const eq = buildEquityCurve(rawData);
+    renderEquityChart(eq.labels, eq.values);
+  }catch(err){ statusEl.textContent='Network/API error'; console.error(err);} }
+
+function renderTable(data){
+  const tbody = document.querySelector('#tradeTable tbody'); tbody.innerHTML='';
+  data.slice().reverse().forEach(r=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${new Date(r.timestamp).toLocaleString()}</td><td>${r.pair}</td><td>${r.side}</td><td>${r.entry}</td><td>${r.exit}</td><td>${r.pnl}</td><td>${r.rr||''}</td><td>${(r.notes||'').slice(0,80)}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+// Form submit
+document.getElementById('tradeForm').addEventListener('submit', async (ev)=>{
+  ev.preventDefault();
+  const payload = {
+    pair: document.getElementById('pair').value,
+    side: document.getElementById('side').value,
+    entry: document.getElementById('entry').value,
+    exit: document.getElementById('exit').value,
+    stop: document.getElementById('stop').value,
+    position_size: document.getElementById('position_size').value,
+    pnl: Number(document.getElementById('pnl').value) || 0,
+    notes: document.getElementById('notes').value,
+    rr: Number(document.getElementById('rr').value) || ''
+  };
+  try{
+    const r = await apiPost(payload);
+    if(r.ok){ alert('Trade added'); document.getElementById('tradeForm').reset(); refreshData(); } else { alert('Error: '+(r.error||'unknown')) }
+  }catch(err){ alert('Network error'); console.error(err); }
+});
+
+// CSV export
+document.getElementById('exportCsv').addEventListener('click', async ()=>{
+  const list = await apiGet('list'); if(!list.ok) return alert('Failed to fetch');
+  const data = list.data || []; const headers = ['id','timestamp','pair','side','entry','exit','stop','position_size','pnl','notes','rr'];
+  const rows = [headers.join(',')].concat(data.map(r=>headers.map(h=>`"${(r[h]||'').toString().replace(/"/g,'""')}"`).join(',')));
+  const csv = rows.join('\n'); const blob = new Blob([csv],{type:'text/csv'}); const url = URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='trade_journal.csv'; a.click(); URL.revokeObjectURL(url);
+});
+
+// Filters
+document.getElementById('applyFilter').addEventListener('click', ()=>{
+  const p = (document.getElementById('filterPair').value||'').toLowerCase();
+  const s = document.getElementById('filterSide').value;
+  let filtered = rawData.slice();
+  if(p) filtered = filtered.filter(r=> (r.pair||'').toLowerCase().includes(p));
+  if(s) filtered = filtered.filter(r=> (r.side||'')===s);
+  renderTable(filtered);
+  const mon = aggregateMonthlyPnL(filtered);
+  renderMonthlyChart(mon.labels, mon.values);
+  const eq = buildEquityCurve(filtered);
+  renderEquityChart(eq.labels, eq.values);
+});
+
+// Refresh button
+document.getElementById('refreshBtn').addEventListener('click', refreshData);
+
+// initial load
+refreshData();
+</script>
+</body>
+</html>
